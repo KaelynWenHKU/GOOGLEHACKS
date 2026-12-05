@@ -111,8 +111,8 @@ def compute_rsi(series: pd.Series, period: int = 14) -> pd.Series:
     """
     Compute the Relative Strength Index (RSI) for a price series.
 
-    Uses Wilder's smoothing method approximated via simple rolling mean
-    (adequate for an HMM feature — consistent across all dates).
+    Uses simple rolling means of gains and losses (not Wilder smoothing).
+    A fully observed flat window is neutral (50); warm-up stays unavailable.
 
     Args:
         series: Adjusted closing price series (must be longer than `period`).
@@ -130,7 +130,9 @@ def compute_rsi(series: pd.Series, period: int = 14) -> pd.Series:
     # numpy handles inf arithmetic: 100 - 100/(1+inf) == 100
     rs = gain / loss
     rsi = 100 - (100 / (1 + rs))
-    return rsi
+    # Only observed zero-gain, zero-loss windows are neutral. NaN warm-up
+    # windows do not match this mask and remain unavailable.
+    return rsi.mask((gain == 0) & (loss == 0), 50.0)
 
 
 def compute_xlv_ret_5d(closes: pd.DataFrame) -> float:
