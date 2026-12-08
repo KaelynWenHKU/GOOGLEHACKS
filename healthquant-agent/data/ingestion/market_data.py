@@ -263,8 +263,11 @@ def get_xlv_put_call_ratio(target_date: str) -> float:
         target_date: ISO date string "YYYY-MM-DD".
 
     Returns:
-        XLV put/call ratio as a float. Returns 1.0 (neutral) on failure
-        so that downstream features degrade gracefully rather than crash.
+        XLV put/call ratio as a float.
+
+    Raises:
+        ValueError: Source data is unavailable or cannot be parsed. Missing
+            observations must not be substituted with a neutral HMM input.
     """
     try:
         # CBOE daily file URL pattern for a given date
@@ -288,17 +291,16 @@ def get_xlv_put_call_ratio(target_date: str) -> float:
         # Locate XLV row (Symbol column)
         xlv_row = df[df.iloc[:, 0].astype(str).str.strip().str.upper() == "XLV"]
         if xlv_row.empty:
-            logger.warning("XLV not found in CBOE daily data for %s", target_date)
-            return 1.0
+            raise ValueError("XLV observation missing")
 
         # Columns: Symbol, Exchange, Calls, Puts, Total, P/C Ratio
         pc_ratio = float(xlv_row.iloc[0, 5])
         return pc_ratio
 
-    except Exception as exc:
-        # Degrade gracefully — put/call ratio is a secondary signal
-        logger.warning("Failed to fetch XLV put/call ratio for %s: %s", target_date, exc)
-        return 1.0  # 1.0 = neutral (equal puts and calls)
+    except Exception:
+        # Provider errors can include sensitive request details. Expose only a
+        # stable availability error; the caller must withhold this feature.
+        raise ValueError("XLV put/call data unavailable") from None
 
 
 def get_features_for_date_range(
