@@ -186,8 +186,23 @@ def compute_ibb_spy_ratio(closes: pd.DataFrame) -> float:
     Returns:
         20-day relative log return of IBB over SPY (typically ±0.10 range).
     """
-    ibb = closes["IBB"].dropna()
-    spy = closes["SPY"].dropna()
+    # Never drop each ticker's missing rows independently: doing so can
+    # compare returns measured over different sessions.
+    if (not isinstance(closes.index, pd.DatetimeIndex)
+            or closes.index.hasnans or not closes.index.is_unique
+            or not closes.index.is_monotonic_increasing):
+        raise ValueError("Relative returns require unique, increasing dates")
+    if not closes.columns.is_unique or not {"IBB", "SPY"}.issubset(closes.columns):
+        raise ValueError("Relative returns require IBB and SPY columns")
+    window = closes.loc[:, ["IBB", "SPY"]].tail(21)
+    try:
+        values = window.to_numpy(dtype=float)
+    except (TypeError, ValueError):
+        raise ValueError("Relative returns require numeric prices") from None
+    if not np.isfinite(values).all() or (values <= 0).any():
+        raise ValueError("Relative returns require finite positive prices on matching dates")
+    ibb = window["IBB"].astype(float)
+    spy = window["SPY"].astype(float)
     if len(ibb) < 21 or len(spy) < 21:
         raise ValueError("Need ≥21 closes for IBB/SPY to compute 20d relative return")
     ibb_ret_20d = float(np.log(ibb.iloc[-1] / ibb.iloc[-21]))

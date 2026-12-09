@@ -41,3 +41,41 @@ def test_put_call_failure_is_unavailable_not_neutral(monkeypatch, caplog, failur
         market_data.get_xlv_put_call_ratio('2024-01-02')
     assert 'private-error-marker' not in str(error.value)
     assert 'private-error-marker' not in caplog.text
+
+
+def relative_prices():
+    """Synthetic prices for arithmetic tests only, never training evidence."""
+    return pd.DataFrame({'IBB': 100 * np.exp(.02 * np.arange(30)),
+                         'SPY': 100 * np.exp(.005 * np.arange(30))},
+                        index=pd.bdate_range('2024-01-02', periods=30))
+
+
+def test_relative_return_uses_matching_twenty_sessions():
+    from data.ingestion.market_data import compute_ibb_spy_ratio
+    assert compute_ibb_spy_ratio(relative_prices()) == pytest.approx(.3)
+
+
+@pytest.mark.parametrize('bad', [np.nan, np.inf, -1, 0])
+@pytest.mark.parametrize('position', [-1, -10])
+def test_relative_return_rejects_invalid_observations(bad, position):
+    from data.ingestion.market_data import compute_ibb_spy_ratio
+    prices = relative_prices()
+    prices.iloc[position, 0] = bad
+    with pytest.raises(ValueError):
+        compute_ibb_spy_ratio(prices)
+
+
+@pytest.mark.parametrize('problem', ['duplicate', 'unsorted', 'missing_date'])
+def test_relative_return_rejects_invalid_dates(problem):
+    from data.ingestion.market_data import compute_ibb_spy_ratio
+    prices = relative_prices()
+    dates = list(prices.index)
+    if problem == 'duplicate':
+        dates[-1] = dates[-2]
+    elif problem == 'unsorted':
+        dates[-1], dates[-2] = dates[-2], dates[-1]
+    else:
+        dates[-1] = pd.NaT
+    prices.index = pd.DatetimeIndex(dates)
+    with pytest.raises(ValueError):
+        compute_ibb_spy_ratio(prices)
