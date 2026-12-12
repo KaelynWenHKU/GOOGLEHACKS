@@ -135,6 +135,23 @@ def compute_rsi(series: pd.Series, period: int = 14) -> pd.Series:
     return rsi.mask((gain == 0) & (loss == 0), 50.0)
 
 
+def _validated_xlv_window(closes: pd.DataFrame, size: int) -> pd.Series:
+    """Reject incomplete observations rather than silently extending a window."""
+    if (not isinstance(closes.index, pd.DatetimeIndex)
+            or closes.index.hasnans or not closes.index.is_unique
+            or not closes.index.is_monotonic_increasing):
+        raise ValueError("XLV features require unique, increasing dates")
+    if not closes.columns.is_unique or "XLV" not in closes.columns:
+        raise ValueError("XLV price column required")
+    try:
+        window = closes["XLV"].tail(size).astype(float)
+    except (TypeError, ValueError):
+        raise ValueError("XLV prices must be numeric") from None
+    if not np.isfinite(window.to_numpy()).all() or (window <= 0).any():
+        raise ValueError("XLV prices must be finite and positive")
+    return window
+
+
 def compute_xlv_ret_5d(closes: pd.DataFrame) -> float:
     """
     Compute the 5-day log return for XLV using the last 6 closing prices.
@@ -147,7 +164,7 @@ def compute_xlv_ret_5d(closes: pd.DataFrame) -> float:
     Returns:
         5-day log return as a float (typically ±0.05 range).
     """
-    xlv = closes["XLV"].dropna()
+    xlv = _validated_xlv_window(closes, 6)
     if len(xlv) < 6:
         raise ValueError(f"Need ≥6 XLV closes for 5d return, got {len(xlv)}")
     return float(np.log(xlv.iloc[-1] / xlv.iloc[-6]))
@@ -165,7 +182,7 @@ def compute_xlv_vol_20d(closes: pd.DataFrame) -> float:
     Returns:
         Standard deviation of the last 20 daily log returns (positive float).
     """
-    xlv = closes["XLV"].dropna()
+    xlv = _validated_xlv_window(closes, 21)
     if len(xlv) < 21:
         raise ValueError(f"Need ≥21 XLV closes for 20d vol, got {len(xlv)}")
     # Compute daily log returns, then take std of last 20

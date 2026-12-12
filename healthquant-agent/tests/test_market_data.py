@@ -79,3 +79,40 @@ def test_relative_return_rejects_invalid_dates(problem):
     prices.index = pd.DatetimeIndex(dates)
     with pytest.raises(ValueError):
         compute_ibb_spy_ratio(prices)
+
+
+@pytest.mark.parametrize('function', ['compute_xlv_ret_5d', 'compute_xlv_vol_20d'])
+@pytest.mark.parametrize('bad', [np.nan, np.inf, 0, -1])
+@pytest.mark.parametrize('position', [-1, -3])
+def test_xlv_rejects_bad_prices(function, bad, position):
+    from data.ingestion import market_data
+    prices = pd.DataFrame({'XLV': 100 * np.exp(.01 * np.arange(30))},
+                          index=pd.bdate_range('2024-01-02', periods=30))
+    prices.iloc[position, 0] = bad
+    with pytest.raises(ValueError):
+        getattr(market_data, function)(prices)
+
+
+@pytest.mark.parametrize('function', ['compute_xlv_ret_5d', 'compute_xlv_vol_20d'])
+@pytest.mark.parametrize('problem', ['duplicate', 'unsorted', 'missing_date'])
+def test_xlv_rejects_invalid_dates(function, problem):
+    from data.ingestion import market_data
+    prices = relative_prices().rename(columns={'IBB': 'XLV'})
+    dates = list(prices.index)
+    if problem == 'duplicate':
+        dates[-1] = dates[-2]
+    elif problem == 'unsorted':
+        dates[-1], dates[-2] = dates[-2], dates[-1]
+    else:
+        dates[-1] = pd.NaT
+    prices.index = pd.DatetimeIndex(dates)
+    with pytest.raises(ValueError):
+        getattr(market_data, function)(prices)
+
+
+def test_xlv_constant_log_growth():
+    from data.ingestion.market_data import compute_xlv_ret_5d, compute_xlv_vol_20d
+    prices = pd.DataFrame({'XLV': 100 * np.exp(.01 * np.arange(30))},
+                          index=pd.bdate_range('2024-01-02', periods=30))
+    assert compute_xlv_ret_5d(prices) == pytest.approx(.05)
+    assert compute_xlv_vol_20d(prices) == pytest.approx(0, abs=1e-14)
