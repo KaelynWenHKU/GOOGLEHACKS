@@ -370,51 +370,27 @@ def get_features_for_date_range(
     print(f"  [batch] Processing {len(trading_days)} trading days...")
     records: list[dict] = []
 
-    # Vectorised RSI for the full series (compute once, slice per day)
-    xlv_rsi_full = compute_rsi(all_closes["XLV"].dropna(), period=14)
-    xlv_daily_log_ret = np.log(all_closes["XLV"] / all_closes["XLV"].shift(1))
-    ibb_daily_log_ret = np.log(all_closes["IBB"] / all_closes["IBB"].shift(1))
-    spy_daily_log_ret = np.log(all_closes["SPY"] / all_closes["SPY"].shift(1))
-
     for day in trading_days:
-        # Slice history up to and including this day (no lookahead)
-        xlv_to_day = all_closes["XLV"].loc[:day].dropna()
-        ibb_to_day = all_closes["IBB"].loc[:day].dropna()
-        spy_to_day = all_closes["SPY"].loc[:day].dropna()
+        # Reuse validated arithmetic; never skip malformed rows and silently
+        # shorten a historical training dataset. Each window ends on this day.
+        history = all_closes.loc[:day]
+        ret = compute_xlv_ret_5d(history)
+        vol = compute_xlv_vol_20d(history)
+        relative = compute_ibb_spy_ratio(history)
+        rsi = compute_rsi(_validated_xlv_window(history, 15), period=14).iloc[-1]
+        if not np.isfinite(rsi):
+            raise ValueError("Insufficient XLV history for RSI")
+        records.append({
+            "date": day,
+            "xlv_ret_5d": ret,
+            "xlv_vol_20d": vol,
+            "ibb_spy_ratio": relative,
+            "xlv_rsi_14d": float(rsi) / 100.0,
+        })
 
-        if len(xlv_to_day) < 22:
-            logger.debug("Skipping %s — insufficient history", day.date())
-            continue
-
-        try:
-            # 5-day log return
-            xlv_ret_5d = float(np.log(xlv_to_day.iloc[-1] / xlv_to_day.iloc[-6]))
-
-            # 20-day vol: std of last 20 daily log returns
-            xlv_dr = xlv_daily_log_ret.loc[:day].dropna()
-            xlv_vol_20d = float(xlv_dr.iloc[-20:].std())
-
-            # IBB vs SPY 20-day relative return
-            ibb_ret = float(np.log(ibb_to_day.iloc[-1] / ibb_to_day.iloc[-21]))
-            spy_ret = float(np.log(spy_to_day.iloc[-1] / spy_to_day.iloc[-21]))
-            ibb_spy_ratio = ibb_ret - spy_ret
-
-            # RSI (already computed for full series — just look up this day)
-            rsi_val = xlv_rsi_full.loc[day] if day in xlv_rsi_full.index else np.nan
-            xlv_rsi_14d = float(rsi_val) / 100.0 if not np.isnan(rsi_val) else np.nan
-
-            records.append({
-                "date": day,
-                "xlv_ret_5d": xlv_ret_5d,
-                "xlv_vol_20d": xlv_vol_20d,
-                "ibb_spy_ratio": ibb_spy_ratio,
-                "xlv_rsi_14d": xlv_rsi_14d,
-            })
-
-        except Exception as exc:
-            logger.warning("Skipping %s due to error: %s", day.date(), exc)
-
-    result = pd.DataFrame(records).set_index("date")
+    result = pd.DataFrame(records, columns=[
+        "date", "xlv_ret_5d", "xlv_vol_20d", "ibb_spy_ratio", "xlv_rsi_14d",
+    ]).set_index("date")
     print(f"  [batch] Done. Computed features for {len(result)} trading days.")
     return result
 

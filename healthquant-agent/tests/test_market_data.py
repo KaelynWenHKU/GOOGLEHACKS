@@ -116,3 +116,28 @@ def test_xlv_constant_log_growth():
                           index=pd.bdate_range('2024-01-02', periods=30))
     assert compute_xlv_ret_5d(prices) == pytest.approx(.05)
     assert compute_xlv_vol_20d(prices) == pytest.approx(0, abs=1e-14)
+
+
+@pytest.mark.parametrize('ticker', ['XLV', 'IBB', 'SPY'])
+def test_batch_rejects_missing_window_price(monkeypatch, ticker):
+    from data.ingestion import market_data
+    prices = relative_prices()
+    prices['XLV'] = 100 * np.exp(.01 * np.arange(30))
+    prices.loc[prices.index[-3], ticker] = np.nan
+    monkeypatch.setattr(market_data, '_load_prices', lambda *args: prices)
+    day = prices.index[-1].strftime('%Y-%m-%d')
+    with pytest.raises(ValueError):
+        market_data.get_features_for_date_range(day, day)
+
+
+def test_batch_matches_valid_single_day_arithmetic(monkeypatch):
+    from data.ingestion import market_data
+    prices = relative_prices()
+    prices['XLV'] = 100.0
+    monkeypatch.setattr(market_data, '_load_prices', lambda *args: prices)
+    day = prices.index[-1].strftime('%Y-%m-%d')
+    result = market_data.get_features_for_date_range(day, day).iloc[0]
+    assert result['xlv_ret_5d'] == 0
+    assert result['xlv_vol_20d'] == 0
+    assert result['ibb_spy_ratio'] == pytest.approx(.3)
+    assert result['xlv_rsi_14d'] == .5
