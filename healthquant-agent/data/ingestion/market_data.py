@@ -261,6 +261,10 @@ def get_market_features(target_date: str) -> dict[str, float]:
 
     # Restrict to data on or before target_date (no lookahead)
     closes = closes[closes.index <= target_ts]
+    # A successful download can still stop before the requested session.
+    # Never relabel the last available observation as today's evidence.
+    if target_ts not in closes.index:
+        raise ValueError("Market prices unavailable for target date")
 
     if len(closes) < 22:
         raise ValueError(

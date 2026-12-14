@@ -141,3 +141,27 @@ def test_batch_matches_valid_single_day_arithmetic(monkeypatch):
     assert result['xlv_vol_20d'] == 0
     assert result['ibb_spy_ratio'] == pytest.approx(.3)
     assert result['xlv_rsi_14d'] == .5
+
+
+def test_single_day_rejects_stale_price_history(monkeypatch):
+    """Older prices must not be presented as the requested day's features."""
+    from data.ingestion import market_data
+    prices = relative_prices()
+    prices['XLV'] = 100.0
+    monkeypatch.setattr(market_data, '_load_prices', lambda *args: prices)
+    target = (prices.index[-1] + pd.offsets.BDay()).strftime('%Y-%m-%d')
+    with pytest.raises(ValueError, match='target date'):
+        market_data.get_market_features(target)
+
+
+def test_single_day_ignores_future_prices(monkeypatch):
+    from data.ingestion import market_data
+    prices = relative_prices()
+    prices['XLV'] = 100.0
+    target = prices.index[-2].strftime('%Y-%m-%d')
+    prices.iloc[-1] = 10000
+    monkeypatch.setattr(market_data, '_load_prices', lambda *args: prices)
+    result = market_data.get_market_features(target)
+    assert result['xlv_ret_5d'] == 0
+    assert result['xlv_rsi_14d'] == .5
+    assert result['ibb_spy_ratio'] == pytest.approx(.3)
