@@ -165,3 +165,27 @@ def test_single_day_ignores_future_prices(monkeypatch):
     assert result['xlv_ret_5d'] == 0
     assert result['xlv_rsi_14d'] == .5
     assert result['ibb_spy_ratio'] == pytest.approx(.3)
+
+
+@pytest.mark.parametrize('ratio', ['nan', 'inf', '-inf', '-1'])
+def test_options_rejects_invalid_ratio(monkeypatch, ratio):
+    """Exercise the legacy CSV layout, not a verified live provider fixture."""
+    from data.ingestion import market_data
+    class Response:
+        text = f'meta\nmeta\nmeta\nSymbol,Exchange,Calls,Puts,Total,Ratio\nXLV,C,100,150,250,{ratio}\n'
+        def raise_for_status(self):
+            pass
+    monkeypatch.setattr(market_data.requests, 'get', lambda *a, **k: Response())
+    with pytest.raises(ValueError, match='unavailable'):
+        market_data.get_xlv_put_call_ratio('2024-01-02')
+
+
+def test_options_rejects_ambiguous_duplicate_rows(monkeypatch):
+    from data.ingestion import market_data
+    class Response:
+        text = 'meta\nmeta\nmeta\nSymbol,Exchange,Calls,Puts,Total,Ratio\nXLV,C,100,150,250,1.5\nXLV,C,100,200,300,2\n'
+        def raise_for_status(self):
+            pass
+    monkeypatch.setattr(market_data.requests, 'get', lambda *a, **k: Response())
+    with pytest.raises(ValueError, match='unavailable'):
+        market_data.get_xlv_put_call_ratio('2024-01-02')

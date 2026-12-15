@@ -326,11 +326,14 @@ def get_xlv_put_call_ratio(target_date: str) -> float:
 
         # Locate XLV row (Symbol column)
         xlv_row = df[df.iloc[:, 0].astype(str).str.strip().str.upper() == "XLV"]
-        if xlv_row.empty:
-            raise ValueError("XLV observation missing")
+        if len(xlv_row) != 1:
+            raise ValueError("Exactly one XLV observation required")
 
         # Columns: Symbol, Exchange, Calls, Puts, Total, P/C Ratio
         pc_ratio = float(xlv_row.iloc[0, 5])
+        # A nonfinite or negative ratio is not a usable model observation.
+        if not np.isfinite(pc_ratio) or pc_ratio < 0:
+            raise ValueError("Invalid XLV put/call ratio")
         return pc_ratio
 
     except Exception:
