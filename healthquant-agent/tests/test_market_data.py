@@ -189,3 +189,21 @@ def test_options_rejects_ambiguous_duplicate_rows(monkeypatch):
     monkeypatch.setattr(market_data.requests, 'get', lambda *a, **k: Response())
     with pytest.raises(ValueError, match='unavailable'):
         market_data.get_xlv_put_call_ratio('2024-01-02')
+
+
+@pytest.mark.parametrize('mode', ['single', 'batch'])
+def test_missing_date_is_rejected_before_filtering(monkeypatch, mode):
+    """NaT rows must not disappear during date-range selection."""
+    from data.ingestion import market_data
+    prices = relative_prices()
+    prices['XLV'] = 100.0
+    target = prices.index[-1].strftime('%Y-%m-%d')
+    dates = list(prices.index)
+    dates[5] = pd.NaT
+    prices.index = pd.DatetimeIndex(dates)
+    monkeypatch.setattr(market_data, '_load_prices', lambda *args: prices)
+    with pytest.raises(ValueError, match='dates'):
+        if mode == 'single':
+            market_data.get_market_features(target)
+        else:
+            market_data.get_features_for_date_range(target, target)

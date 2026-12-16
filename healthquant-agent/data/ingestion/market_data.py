@@ -259,6 +259,13 @@ def get_market_features(target_date: str) -> dict[str, float]:
     print(f"\n[market_data] Computing features for {target_date}")
     closes = _load_prices(start_str, end_str)
 
+    # Validate before filtering: comparisons with NaT are false and would
+    # otherwise silently discard records with unknown observation dates.
+    if (not isinstance(closes.index, pd.DatetimeIndex)
+            or closes.index.hasnans or not closes.index.is_unique
+            or not closes.index.is_monotonic_increasing):
+        raise ValueError("Market features require unique, increasing dates")
+
     # Restrict to data on or before target_date (no lookahead)
     closes = closes[closes.index <= target_ts]
     # A successful download can still stop before the requested session.
