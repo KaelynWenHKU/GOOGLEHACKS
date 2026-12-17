@@ -295,58 +295,53 @@ def get_market_features(target_date: str) -> dict[str, float]:
     return features
 
 
-def get_xlv_put_call_ratio(target_date: str) -> float:
-    """
-    Fetch the XLV put/call ratio from CBOE daily options statistics.
+def parse_xlv_put_call(rows: pd.DataFrame, target_date: str) -> float:
+    """Validate normalized daily contract volumes and return XLV puts / calls.
 
-    The CBOE publishes free daily options data CSV at:
-    https://www.cboe.com/us/options/market_statistics/daily/
-
-    Args:
-        target_date: ISO date string "YYYY-MM-DD".
-
-    Returns:
-        XLV put/call ratio as a float.
-
-    Raises:
-        ValueError: Source data is unavailable or cannot be parsed. Missing
-            observations must not be substituted with a neutral HMM input.
+    This is a local evidence contract, not a Cboe CSV schema. Acquisition must
+    separately establish provenance, exchange coverage and availability time.
+    Required named columns are date (ISO session date), symbol, calls and puts.
+    Exactly one XLV row for the requested date is required; other rows are ignored.
     """
     try:
-        # CBOE daily file URL pattern for a given date
-        dt = datetime.strptime(target_date, "%Y-%m-%d")
-        date_str = dt.strftime("%Y%m%d")
-        url = f"https://www.cboe.com/us/options/market_statistics/daily/?mkt=cone&dt={date_str}"
-
-        response = requests.get(url, timeout=10)
-        response.raise_for_status()
-
-        # The page contains a link to a CSV with the actual data
-        # Pattern: /us/options/market_statistics/daily/csvfile/?dt=YYYYMMDD
-        csv_url = f"https://www.cboe.com/us/options/market_statistics/daily/csvfile/?dt={date_str}"
-        csv_response = requests.get(csv_url, timeout=10)
-        csv_response.raise_for_status()
-
-        # Parse CSV — CBOE format has header rows before the data table
-        from io import StringIO
-        df = pd.read_csv(StringIO(csv_response.text), skiprows=3)
-
-        # Locate XLV row (Symbol column)
-        xlv_row = df[df.iloc[:, 0].astype(str).str.strip().str.upper() == "XLV"]
-        if len(xlv_row) != 1:
-            raise ValueError("Exactly one XLV observation required")
-
-        # Columns: Symbol, Exchange, Calls, Puts, Total, P/C Ratio
-        pc_ratio = float(xlv_row.iloc[0, 5])
-        # A nonfinite or negative ratio is not a usable model observation.
-        if not np.isfinite(pc_ratio) or pc_ratio < 0:
-            raise ValueError("Invalid XLV put/call ratio")
-        return pc_ratio
-
+        if datetime.strptime(target_date, "%Y-%m-%d").strftime("%Y-%m-%d") != target_date:
+            raise ValueError("Noncanonical date")
+        required = {"date", "symbol", "calls", "puts"}
+        if not rows.columns.is_unique or not required.issubset(rows.columns):
+            raise ValueError("Invalid schema")
+        selected = rows.loc[(rows["date"] == target_date) & (rows["symbol"] == "XLV")]
+        if len(selected) != 1:
+            raise ValueError("Exactly one observation required")
+        volumes = []
+        for name in ("calls", "puts"):
+            raw = selected.iloc[0][name]
+            if isinstance(raw, (bool, np.bool_)):
+                raise ValueError("Boolean volume")
+            value = float(raw)
+            if not np.isfinite(value) or value < 0 or not value.is_integer():
+                raise ValueError("Invalid contract count")
+            volumes.append(value)
+        calls, puts = volumes
+        if calls == 0:
+            raise ValueError("Undefined ratio")
+        ratio = puts / calls
+        if not np.isfinite(ratio):
+            raise ValueError("Invalid ratio")
+        return ratio
     except Exception:
-        # Provider errors can include sensitive request details. Expose only a
-        # stable availability error; the caller must withhold this feature.
+        # Avoid exposing provider payloads or credentials in error messages.
         raise ValueError("XLV put/call data unavailable") from None
+
+
+def get_xlv_put_call_ratio(target_date: str) -> float:
+    """Withhold the feature until a verified symbol-level source is configured.
+
+    The reviewed Cboe daily summary does not establish the assumed XLV CSV
+    schema. Do not infer symbol-level observations from aggregate ETP ratios.
+    See docs/options-source-audit.md. Validated local volumes can instead be
+    parsed with parse_xlv_put_call; provenance must be audited separately.
+    """
+    raise ValueError("XLV put/call data unavailable")
 
 
 def get_features_for_date_range(
